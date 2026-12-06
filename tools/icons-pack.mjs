@@ -140,6 +140,39 @@ async function items(bearer) {
   return all;
 }
 
+// Item names in the languages the app supports, from the same official API (WoW Forever's
+// namespace): the game often has no name at hand for items no character has seen.
+const NAME_LOCALES = { en: "en_US", de: "de_DE" };
+
+/** { en: { id: name }, de: { id: name } } from search/item results. */
+export function namesFromResults(results, into = { en: {}, de: {} }) {
+  for (const r of results ?? []) {
+    const id = r?.data?.id;
+    const name = r?.data?.name;
+    if (!Number.isInteger(id) || typeof name !== "object" || name === null) continue;
+    for (const [lang, locale] of Object.entries(NAME_LOCALES)) {
+      if (typeof name[locale] === "string" && name[locale] !== "") into[lang][id] = name[locale];
+    }
+  }
+  return into;
+}
+
+async function itemNames(bearer) {
+  const names = { en: {}, de: {} };
+  let start = 0;
+  for (;;) {
+    const url = `${API}/data/wow/search/item?namespace=static-forever-eu&id=%5B${start},%5D&orderby=id&_pageSize=${PAGE_SIZE}&_page=1`;
+    const doc = await getJson(url, bearer);
+    const results = doc?.results ?? [];
+    namesFromResults(results, names);
+    const ids = results.map((r) => r?.data?.id).filter(Number.isInteger);
+    console.log(`item names: from ID ${start}: ${results.length} results`);
+    if (results.length < PAGE_SIZE || ids.length === 0) break;
+    start = Math.max(...ids) + 1;
+  }
+  return names;
+}
+
 /** IDs seen in the game (data/forever-item-ids.json) that no search listed: asked one by one. */
 export async function singleIcons(ids, lookup, parallel = PARALLEL) {
   const found = new Map();
@@ -212,6 +245,28 @@ async function main() {
   console.log(
     `icons ${version}: ${itemList.length} items, ${classes.length} classes, ${professions.length} professions`,
   );
+  // Item names: their own pack, so a problem there never stops the icons.
+  try {
+    const names = await itemNames(bearer);
+    const count = Object.keys(names.en).length;
+    if (count < 1000) throw new Error(`only ${count} names`);
+    const namesPack = {
+      description:
+        "Item names in English and German from the official Blizzard Game Data API (WoW Forever namespace). The app shows them only where the game itself gave no name.",
+      names,
+      source:
+        "https://develop.battle.net/documentation/world-of-warcraft/game-data-apis (static-forever-eu, search/item)",
+      status: "bestaetigt",
+      version,
+    };
+    writeFileSync(join(dataDir, "item-names.json"), JSON.stringify(namesPack) + "\n");
+    const m = JSON.parse(readFileSync(manifestPath, "utf8"));
+    m.packs = { ...m.packs, itemNames: { version } };
+    writeFileSync(manifestPath, JSON.stringify(m, null, 2) + "\n");
+    console.log(`item names ${version}: ${count} items (de: ${Object.keys(names.de).length})`);
+  } catch (err) {
+    console.log(`item names not written: ${err.message}`);
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

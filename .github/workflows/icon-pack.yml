@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Build data/icons.json
+      - name: Build data/icons.json and data/item-names.json
         env:
           BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
           BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
@@ -29,6 +29,7 @@ jobs:
       - name: Publish the refreshed pack
         run: |
           git add data/icons.json data/manifest.json
+          if [ -f data/item-names.json ]; then git add data/item-names.json; fi
           # Every run publishes a new version, even with the same icons: the version date is the
           # age the app checks (at most 30 days).
           if git diff --cached --quiet; then
