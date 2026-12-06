@@ -8,7 +8,13 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const API = "https://eu.api.blizzard.com";
-const ITEM_NAMESPACES = ["static-classic1x-eu", "static-classic-eu"];
+// WoW Forever has its own namespace in the Game Data API (community reports, 2026-12): its
+// icons come first; Classic fills what Forever's media search does not list.
+const ITEM_NAMESPACES = ["static-forever-eu", "static-classic1x-eu", "static-classic-eu"];
+// Items seen in the game but missing from every search: asked one by one, Forever first, then
+// Retail (new Forever items such as housing decor appear to share Retail's IDs).
+const SINGLE_NAMESPACES = ["static-forever-eu", "static-eu"];
+const PARALLEL = 8;
 const CLASS_NAMESPACES = ["static-classic1x-eu", "static-classic-eu", "static-eu"];
 const PAGE_SIZE = 1000;
 const CLASSES = {
@@ -59,7 +65,8 @@ export function buildPack(version, items, classes, professions) {
       "Icon names of items, classes and professions from the official Blizzard Game Data API. Pictures are loaded from Blizzard's render server, not shipped.",
     items: itemMap,
     professions: sorted(professions.map(([id, url]) => [String(id), url])),
-    source: "https://develop.battle.net/documentation/world-of-warcraft-classic/game-data-apis",
+    source:
+      "https://develop.battle.net/documentation/world-of-warcraft-classic/game-data-apis (namespaces static-forever-eu, static-classic1x-eu, static-classic-eu, static-eu)",
     status: "bestaetigt",
     version,
   };
@@ -90,26 +97,67 @@ async function getJson(url, bearer) {
 }
 
 /** The media search returns at most 1000 results per query: ask in ID ranges. */
-async function items(bearer) {
-  for (const namespace of ITEM_NAMESPACES) {
-    const all = new Map();
-    let start = 0;
-    for (;;) {
-      const url = `${API}/data/wow/search/media?namespace=${namespace}&tags=item&id=%5B${start},%5D&orderby=id&_pageSize=${PAGE_SIZE}&_page=1`;
-      const doc = await getJson(url, bearer);
-      const results = doc?.results ?? [];
-      for (const r of results) {
-        const icon = iconAsset(r?.data);
-        if (Number.isInteger(r?.data?.id) && icon) all.set(r.data.id, icon);
-      }
-      const ids = results.map((r) => r?.data?.id).filter(Number.isInteger);
-      console.log(`${namespace}: from ID ${start}: ${results.length} results`);
-      if (results.length < PAGE_SIZE || ids.length === 0) break;
-      start = Math.max(...ids) + 1;
+async function searchNamespace(bearer, namespace) {
+  const found = new Map();
+  let start = 0;
+  for (;;) {
+    const url = `${API}/data/wow/search/media?namespace=${namespace}&tags=item&id=%5B${start},%5D&orderby=id&_pageSize=${PAGE_SIZE}&_page=1`;
+    const doc = await getJson(url, bearer);
+    const results = doc?.results ?? [];
+    for (const r of results) {
+      const icon = iconAsset(r?.data);
+      if (Number.isInteger(r?.data?.id) && icon) found.set(r.data.id, icon);
     }
-    if (all.size > 0) return [...all];
+    const ids = results.map((r) => r?.data?.id).filter(Number.isInteger);
+    console.log(`${namespace}: from ID ${start}: ${results.length} results`);
+    if (results.length < PAGE_SIZE || ids.length === 0) break;
+    start = Math.max(...ids) + 1;
   }
-  return [];
+  return found;
+}
+
+/** Icons of all namespaces together; an earlier namespace wins (Forever before Classic). */
+async function items(bearer) {
+  const all = new Map();
+  for (const namespace of ITEM_NAMESPACES) {
+    try {
+      const found = await searchNamespace(bearer, namespace);
+      let added = 0;
+      for (const [id, icon] of found) {
+        if (!all.has(id)) {
+          all.set(id, icon);
+          added += 1;
+        }
+      }
+      console.log(`${namespace}: ${found.size} icons, ${added} new`);
+    } catch (err) {
+      // One namespace failing (e.g. no search there) must not stop the others.
+      console.log(`${namespace}: search failed – ${err.message}`);
+    }
+  }
+  return all;
+}
+
+/** IDs seen in the game (data/forever-item-ids.json) that no search listed: asked one by one. */
+export async function singleIcons(ids, lookup, parallel = PARALLEL) {
+  const found = new Map();
+  let next = 0;
+  async function worker() {
+    while (next < ids.length) {
+      const id = ids[next++];
+      const icon = await lookup(id);
+      if (icon) found.set(id, icon);
+    }
+  }
+  await Promise.all(Array.from({ length: parallel }, worker));
+  return found;
+}
+
+function seenIds(dataDir) {
+  const path = join(dataDir, "forever-item-ids.json");
+  if (!existsSync(path)) return [];
+  const ids = JSON.parse(readFileSync(path, "utf8")).ids;
+  return Array.isArray(ids) ? ids.filter(Number.isInteger) : [];
 }
 
 async function firstIcon(bearer, path, namespaces) {
@@ -128,7 +176,16 @@ async function main() {
   if (!id || !secret) throw new Error("BLIZZARD_CLIENT_ID / BLIZZARD_CLIENT_SECRET are not set.");
   const dataDir = resolve(process.argv[2] ?? "data");
   const bearer = await token(id, secret);
-  const itemList = await items(bearer);
+  const all = await items(bearer);
+  const missing = seenIds(dataDir).filter((i) => !all.has(i));
+  const single = await singleIcons(missing, (i) =>
+    firstIcon(bearer, `item/${i}`, SINGLE_NAMESPACES).catch(() => undefined),
+  );
+  for (const [i, icon] of single) all.set(i, icon);
+  console.log(
+    `seen in the game without a search result: ${missing.length}, found one by one: ${single.size}`,
+  );
+  const itemList = [...all];
   // Never replace a good pack with an empty one (e.g. a temporary API problem).
   if (itemList.length < 1000)
     throw new Error(`Only ${itemList.length} item icons – pack not written.`);
