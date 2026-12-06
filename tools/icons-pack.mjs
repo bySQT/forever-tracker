@@ -10,7 +10,9 @@ import { fileURLToPath } from "node:url";
 const API = "https://eu.api.blizzard.com";
 // WoW Forever has its own namespace in the Game Data API (community reports, 2026-12): its
 // icons come first; Classic fills what Forever's media search does not list.
-const ITEM_NAMESPACES = ["static-forever-eu", "static-classic1x-eu", "static-classic-eu"];
+// static-classic-eu (Cataclysm/Mists Classic) is left out: it added 70 000 items Forever does not
+// have (2026-12-06) and only made the pack large.
+const ITEM_NAMESPACES = ["static-forever-eu", "static-classic1x-eu"];
 // Items seen in the game but missing from every search: asked one by one, Forever first, then
 // Retail (new Forever items such as housing decor appear to share Retail's IDs).
 const SINGLE_NAMESPACES = ["static-forever-eu", "static-eu"];
@@ -66,7 +68,7 @@ export function buildPack(version, items, classes, professions) {
     items: itemMap,
     professions: sorted(professions.map(([id, url]) => [String(id), url])),
     source:
-      "https://develop.battle.net/documentation/world-of-warcraft-classic/game-data-apis (namespaces static-forever-eu, static-classic1x-eu, static-classic-eu, static-eu)",
+      "https://develop.battle.net/documentation/world-of-warcraft-classic/game-data-apis (namespaces static-forever-eu, static-classic1x-eu, static-eu)",
     status: "bestaetigt",
     version,
   };
