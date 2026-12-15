@@ -32070,7 +32070,9 @@
     "290333": "135613",
     "291005": "134895",
     "291869": "666950",
-    "291874": "133852"
+    "291874": "133852",
+    "293714": "132763",
+    "294110": "133645"
   },
   "professions": {
     "164": "https://render.worldofwarcraft.com/eu/icons/56/4620670.jpg",
@@ -32087,5 +32089,5 @@
   },
   "source": "https://develop.battle.net/documentation/world-of-warcraft-classic/game-data-apis (namespaces static-forever-eu, static-classic1x-eu, static-eu)",
   "status": "bestaetigt",
-  "version": "2026.12.06"
+  "version": "2026.12.15"
 }
